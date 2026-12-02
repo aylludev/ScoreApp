@@ -1,0 +1,112 @@
+From 3ed3b9e0c535a0ff3b881b3033fd5d33f9739540 Mon Sep 17 00:00:00 2001
+From: ScoreApp <amawta@MacBook-Air-de-Amawta.local>
+Date: Wed, 2 Dec 2026 17:10:34 -0500
+Subject: [PATCH 1/2] build: add APP-ANDROID configuration and Android platform
+ detection
+
+---
+ SetupConfigure.cmake                          | 35 +++++++++++++++++++
+ buildscripts/cmake/GetPlatformInfo.cmake      |  2 ++
+ src/app/CMakeLists.txt                        |  6 ++++
+ .../qml/MuseScore/AppShell/CMakeLists.txt     |  2 +-
+ 4 files changed, 44 insertions(+), 1 deletion(-)
+
+diff --git a/SetupConfigure.cmake b/SetupConfigure.cmake
+index 501d10e8..4484006c 100644
+--- a/SetupConfigure.cmake
++++ b/SetupConfigure.cmake
+@@ -192,6 +192,41 @@ if(BUILD_CONFIGURATION STREQUAL "APP-WEB")
+ 
+ endif()
+ 
++###########################################
++# CONFIGURE: Android App (ScoreApp spike)
++###########################################
++if(BUILD_CONFIGURATION STREQUAL "APP-ANDROID")
++    set(MUE_CONFIGURATION_IS_APP ON)
++    set(MUE_GENERAL_APP ON)
++    set(MUSE_MODULE_AUDIO_WORKMODE 3) # driver callback + worker rpc
++
++    set(QT_ADD_LINGUISTTOOLS OFF)
++    set(QT_QPROCESS_SUPPORTED OFF)
++
++    set(MUSE_ENABLE_UNIT_TESTS OFF)
++    set(MUE_ENABLE_CONSOLEAPP OFF)
++
++    # Desktop-only or proprietary-service modules
++    set(MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT OFF)
++    set(MUSE_MODULE_UPDATE OFF)
++    set(MUSE_MODULE_CLOUD OFF)
++    set(MUSE_MODULE_MUSESAMPLER OFF)
++    set(MUSE_MODULE_VST OFF)
++    set(MUSE_MODULE_AUDIOPLUGINS OFF)
++    set(MUSE_MODULE_NETWORK OFF)
++    set(MUSE_MODULE_LEARN OFF)
++    set(MUSE_MODULE_AUTOBOT OFF)
++    set(MUSE_MODULE_TOURS OFF)
++    set(MUSE_MODULE_MULTIWINDOWS OFF)
++    set(MUSE_MODULE_AUDIO_JACK OFF)
++    set(MUSE_MODULE_AUDIO_PIPEWIRE OFF)
++    set(MUE_BUILD_MUSESOUNDS_MODULE OFF)
++
++    # Spike-only: platform backends not available on Android yet
++    set(MUSE_MODULE_MIDI OFF)
++    set(MUSE_MODULE_MIDIREMOTE OFF)
++endif()
++
+ ###########################################
+ # CONFIGURE: VTest
+ ###########################################
+diff --git a/buildscripts/cmake/GetPlatformInfo.cmake b/buildscripts/cmake/GetPlatformInfo.cmake
+index 1676d898..eb465379 100644
+--- a/buildscripts/cmake/GetPlatformInfo.cmake
++++ b/buildscripts/cmake/GetPlatformInfo.cmake
+@@ -24,6 +24,8 @@ endif()
+ 
+ if(${CMAKE_CXX_COMPILER} MATCHES "/em\\+\\+(-[a-zA-Z0-9.])?$")
+     set(OS_IS_WASM 1)
++elseif(ANDROID)
++    set(OS_IS_ANDROID 1)
+ elseif(${CMAKE_HOST_SYSTEM_NAME} MATCHES "Windows")
+     set(OS_IS_WIN 1)
+ elseif(${CMAKE_HOST_SYSTEM_NAME} MATCHES "Linux")
+diff --git a/src/app/CMakeLists.txt b/src/app/CMakeLists.txt
+index 169be219..57f3aa81 100644
+--- a/src/app/CMakeLists.txt
++++ b/src/app/CMakeLists.txt
+@@ -81,6 +81,9 @@ elseif(OS_IS_WASM)
+ 
+     set(EXECUTABLE_NAME MuseScoreStudio)
+ 
++elseif(OS_IS_ANDROID)
++    # qt_add_executable produces a shared library packaged by androiddeployqt
++
+ elseif(OS_IS_FBSD)
+     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -L /usr/local/lib -lasound -lpthread")
+ 
+@@ -423,6 +426,9 @@ elseif(OS_IS_WASM)
+         COMMENT "Install js api..."
+     )
+ 
++elseif(OS_IS_ANDROID)
++    # Packaging is done by androiddeployqt (apk target), no install step
++
+ else()
+     message(FATAL_ERROR "Unsupported Platform: ${CMAKE_HOST_SYSTEM_NAME}")
+ endif()
+diff --git a/src/appshell/qml/MuseScore/AppShell/CMakeLists.txt b/src/appshell/qml/MuseScore/AppShell/CMakeLists.txt
+index 84f19f06..199fa1a7 100644
+--- a/src/appshell/qml/MuseScore/AppShell/CMakeLists.txt
++++ b/src/appshell/qml/MuseScore/AppShell/CMakeLists.txt
+@@ -123,7 +123,7 @@ elseif(OS_IS_WIN)
+             platform/win/AppTitleBar.qml
+             platform/win/Main.qml
+     )
+-elseif(OS_IS_LIN OR OS_IS_FREEBSD)
++elseif(OS_IS_LIN OR OS_IS_FREEBSD OR OS_IS_ANDROID)
+     qt_target_qml_sources(appshell_qml 
+         QML_FILES
+             platform/linux/Main.qml
+-- 
+2.55.0
+

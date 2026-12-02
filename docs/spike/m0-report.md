@@ -9,9 +9,10 @@ Upstream: MuseScore `v4.7.7` · Plan: `docs/superpowers/plans/2026-12-02-milesto
 - Android NDK r27c (27.2.12479018) — the NDK Qt 6.10.2 was built with
 - JDK 17, CMake, Ninja (Homebrew); Android platform 35, build-tools 35.0.0
 
-## Host baseline (APP-WEB on macOS)
+## Host baseline (APP-ANDROID module set on macOS)
 
-_pending_
+- Builds cleanly: 2562 steps in ~7 min (`real 409s`), no errors.
+- **Launch: crashes with SIGSEGV about 1 s after start**, right after the extensions/plugins loader logs "file does not exist" for the `plugins/` dir. No backtrace yet: lldb cannot attach because macOS Developer Mode is disabled on this host. Open item (see Blockers #1).
 
 ## Configure
 
@@ -30,15 +31,20 @@ Note: the CMake variable is `MUSESCORE_BUILD_CONFIGURATION=app-android`. `BUILD_
 
 ## Compile
 
-_pending_
+Result: **compiles for arm64-v8a**. First pass: 2524/2551 steps, with only 2 distinct errors:
+
+1. `fdk-aac/libSBRdec/src/lpp_tran.cpp` includes AOSP-only `log/log.h` under `__ANDROID__`. Guarded it with `FDK_AOSP_BUILD` (security event logging only).
+2. Spike `NullAudioDriver` had a wrong include path. Fixed.
+
+Pre-emptive C++ guards: `Q_OS_LINUX` is also defined on Android, so Linux branches were narrowed with `&& !defined(Q_OS_ANDROID)` in `uimodule.{h,cpp}` (Linux platform theme uses D-Bus), `accessibilitycontroller.cpp` (Qt private API hack), `audiodriverfactory.cpp` (ALSA), `audioconfiguration.cpp`, and `main.cpp` (gtk3 theme).
 
 ## Link
 
-_pending_
+Links. `file libmscore_arm64-v8a.so` gives `ELF 64-bit LSB shared object, ARM aarch64`.
 
 ## Package
 
-_pending_
+Qt's `androiddeployqt` ran as part of the default build target with no extra wiring. Output: `android-build-release-unsigned.apk`, **165 MB** (unsigned, with debug info, not stripped).
 
 ## Launch
 
@@ -64,11 +70,14 @@ _pending_
 
 | # | Blocker | Fix / workaround | Effort for real fix |
 |---|---|---|---|
+| 1 | Host (macOS) build of the APP-ANDROID module set crashes on startup (SIGSEGV) | none yet; needs backtrace | unknown |
 
 ## Stubs
 
 | Module / file | What was stubbed | Why | Impact |
 |---|---|---|---|
+| audio driver | `NullAudioDriver` (silent, accepts any spec) | no Android audio driver upstream | no sound until Oboe driver exists |
+| MIDI, MIDI remote | modules OFF | Linux backend is ALSA | no MIDI keyboard input |
 
 ## Verdict
 

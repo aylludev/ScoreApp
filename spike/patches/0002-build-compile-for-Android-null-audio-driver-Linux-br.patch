@@ -1,0 +1,258 @@
+From b1861e8f7ffa484a31ff62795da0d5290d8a2431 Mon Sep 17 00:00:00 2001
+From: ScoreApp <amawta@MacBook-Air-de-Amawta.local>
+Date: Wed, 2 Dec 2026 17:22:53 -0500
+Subject: [PATCH 2/2] build: compile for Android (null audio driver,
+ Linux-branch guards, fdk-aac AOSP log)
+
+---
+ src/app/main.cpp                              |  2 +-
+ .../internal/accessibilitycontroller.cpp      |  4 +-
+ .../driver/platform/android/nullaudiodriver.h | 44 +++++++++++++++++++
+ .../main/internal/audioconfiguration.cpp      |  2 +
+ .../main/internal/audiodriverfactory.cpp      | 20 +++++++--
+ .../fdk-aac-2.0.3/libSBRdec/src/lpp_tran.cpp  |  6 +--
+ src/framework/ui/uimodule.cpp                 |  4 +-
+ src/framework/ui/uimodule.h                   |  4 +-
+ 8 files changed, 73 insertions(+), 13 deletions(-)
+ create mode 100644 src/framework/audio/driver/platform/android/nullaudiodriver.h
+
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index 2ac78a89..7d0129c5 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -92,7 +92,7 @@ int main(int argc, char** argv)
+         qputenv("QT_QUICK_FLICKABLE_WHEEL_DECELERATION", "5000");
+     }
+ 
+-#ifdef Q_OS_LINUX
++#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+     if (qEnvironmentVariable("MU_QT_QPA_PLATFORM") != "offscreen") {
+         qputenv("QT_QPA_PLATFORMTHEME", "gtk3");
+     }
+diff --git a/src/framework/accessibility/internal/accessibilitycontroller.cpp b/src/framework/accessibility/internal/accessibilitycontroller.cpp
+index 6534d008..a8d6322a 100644
+--- a/src/framework/accessibility/internal/accessibilitycontroller.cpp
++++ b/src/framework/accessibility/internal/accessibilitycontroller.cpp
+@@ -26,7 +26,7 @@
+ #include <QWindow>
+ #include <QTimer>
+ 
+-#ifdef Q_OS_LINUX
++#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+ #include <QKeyEvent>
+ #include <private/qcoreapplication_p.h>
+ #endif
+@@ -500,7 +500,7 @@ void AccessibilityController::cancelPreviousReading()
+         return;
+     }
+ 
+-#ifdef Q_OS_LINUX
++#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+     //! HACK: it needs for canceling reading the name of previous control on accessibility
+     QKeyEvent* keyEvent = new QKeyEvent(QEvent::KeyPress, Qt::Key_Cancel, Qt::KeyboardModifier::NoModifier, 0, 1, 0);
+     QCoreApplicationPrivate::setEventSpontaneous(keyEvent, true);
+diff --git a/src/framework/audio/driver/platform/android/nullaudiodriver.h b/src/framework/audio/driver/platform/android/nullaudiodriver.h
+new file mode 100644
+index 00000000..68d6169f
+--- /dev/null
++++ b/src/framework/audio/driver/platform/android/nullaudiodriver.h
+@@ -0,0 +1,44 @@
++/*
++ * SPDX-License-Identifier: GPL-3.0-only
++ * ScoreApp spike: silent audio driver so the app can start on Android
++ * before a real Oboe/AAudio driver exists. Never produces sound.
++ */
++#pragma once
++
++#include "audio/iaudiodriver.h"
++
++namespace muse::audio {
++class NullAudioDriver : public IAudioDriver
++{
++public:
++    void init() override {}
++    std::string name() const override { return "Null"; }
++    AudioDeviceID defaultDevice() const override { return "null"; }
++
++    bool open(const Spec& spec, Spec* activeSpec) override
++    {
++        m_spec = spec;
++        m_spec.deviceId = "null";
++        if (activeSpec) {
++            *activeSpec = m_spec;
++        }
++        m_opened = true;
++        return true;
++    }
++
++    void close() override { m_opened = false; }
++    bool isOpened() const override { return m_opened; }
++    const Spec& activeSpec() const override { return m_spec; }
++    async::Channel<Spec> activeSpecChanged() const override { return m_specChanged; }
++    std::vector<samples_t> availableOutputDeviceBufferSizes() const override { return { 1024 }; }
++    std::vector<sample_rate_t> availableOutputDeviceSampleRates() const override { return { 48000 }; }
++    AudioDeviceList availableOutputDevices() const override { return { { "null", "No audio output" } }; }
++    async::Notification availableOutputDevicesChanged() const override { return m_devicesChanged; }
++
++private:
++    Spec m_spec;
++    bool m_opened = false;
++    async::Channel<Spec> m_specChanged;
++    async::Notification m_devicesChanged;
++};
++}
+diff --git a/src/framework/audio/main/internal/audioconfiguration.cpp b/src/framework/audio/main/internal/audioconfiguration.cpp
+index babb868d..dfbb75ae 100644
+--- a/src/framework/audio/main/internal/audioconfiguration.cpp
++++ b/src/framework/audio/main/internal/audioconfiguration.cpp
+@@ -61,6 +61,8 @@ void AudioConfiguration::init()
+ 
+ #if defined(Q_OS_WIN)
+     settings()->setDefaultValue(AUDIO_API_KEY, Val("WASAPI"));
++#elif defined(Q_OS_ANDROID)
++    settings()->setDefaultValue(AUDIO_API_KEY, Val("Null"));
+ #elif defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
+     settings()->setDefaultValue(AUDIO_API_KEY, Val("ALSA"));
+ #elif defined(Q_OS_MACOS)
+diff --git a/src/framework/audio/main/internal/audiodriverfactory.cpp b/src/framework/audio/main/internal/audiodriverfactory.cpp
+index a612d4bf..46aec983 100644
+--- a/src/framework/audio/main/internal/audiodriverfactory.cpp
++++ b/src/framework/audio/main/internal/audiodriverfactory.cpp
+@@ -28,7 +28,7 @@
+ #include "audio/driver/platform/jack/jackaudiodriver.h"
+ #endif
+ 
+-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
++#if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_FREEBSD)
+ #include <QtEnvironmentVariables>
+ #include "audio/driver/platform/lin/alsaaudiodriver.h"
+ #ifdef MUSE_MODULE_AUDIO_PIPEWIRE
+@@ -51,6 +51,10 @@
+ #include "audio/driver/platform/web/webaudiodriver.h"
+ #endif
+ 
++#ifdef Q_OS_ANDROID
++#include "audio/driver/platform/android/nullaudiodriver.h"
++#endif
++
+ #include "log.h"
+ 
+ using namespace muse;
+@@ -73,7 +77,7 @@ std::vector<std::string> AudioDriverFactory::availableAudioDrivers() const
+     return names;
+ #endif // Q_OS_WIN
+ 
+-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
++#if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_FREEBSD)
+     names.push_back("ALSA");
+     if (qEnvironmentVariableIsSet("MUSESCORE_FORCE_ALSA")) {
+         return names;
+@@ -95,6 +99,11 @@ std::vector<std::string> AudioDriverFactory::availableAudioDrivers() const
+     names.push_back("WASM");
+     return names;
+ #endif
++
++#ifdef Q_OS_ANDROID
++    names.push_back("Null");
++    return names;
++#endif
+ }
+ 
+ IAudioDriverPtr AudioDriverFactory::createDriver(const std::string& name) const
+@@ -117,7 +126,7 @@ IAudioDriverPtr AudioDriverFactory::createDriver(const std::string& name) const
+     return std::shared_ptr<IAudioDriver>(new WasapiAudioDriver());
+ #endif
+ 
+-#if defined(Q_OS_LINUX) || defined(Q_OS_FREEBSD)
++#if (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)) || defined(Q_OS_FREEBSD)
+     if (qEnvironmentVariableIsSet("MUSESCORE_FORCE_ALSA")) {
+         if (name != "ALSA") {
+             LOGW() << "required: " << name << ", but is set MUSESCORE_FORCE_ALSA";
+@@ -151,4 +160,9 @@ IAudioDriverPtr AudioDriverFactory::createDriver(const std::string& name) const
+     UNUSED(name);
+     return std::shared_ptr<IAudioDriver>(new WebAudioDriver());
+ #endif
++
++#ifdef Q_OS_ANDROID
++    UNUSED(name);
++    return std::make_shared<NullAudioDriver>();
++#endif
+ }
+diff --git a/src/framework/audio/thirdparty/fdk-aac/fdk-aac-2.0.3/libSBRdec/src/lpp_tran.cpp b/src/framework/audio/thirdparty/fdk-aac/fdk-aac-2.0.3/libSBRdec/src/lpp_tran.cpp
+index 68a25bff..c522fd9b 100644
+--- a/src/framework/audio/thirdparty/fdk-aac/fdk-aac-2.0.3/libSBRdec/src/lpp_tran.cpp
++++ b/src/framework/audio/thirdparty/fdk-aac/fdk-aac-2.0.3/libSBRdec/src/lpp_tran.cpp
+@@ -118,7 +118,7 @@ amm-info@iis.fraunhofer.de
+   \sa lppTransposer(), main_audio.cpp, sbr_scale.h, \ref documentationOverview
+ */
+ 
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) && defined(FDK_AOSP_BUILD) /* ScoreApp: log/log.h is AOSP-only */
+ #include "log/log.h"
+ #endif
+ 
+@@ -334,7 +334,7 @@ void lppTransposer(
+       }
+     }
+   }
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) && defined(FDK_AOSP_BUILD) /* ScoreApp: log/log.h is AOSP-only */
+   else {
+     // Safetynet logging
+     android_errorWriteLog(0x534e4554, "112160868");
+@@ -930,7 +930,7 @@ void lppTransposerHBE(
+       FDKmemclear(&qmfBufferImag[i][targetStopBand], memSize);
+     }
+   }
+-#ifdef __ANDROID__
++#if defined(__ANDROID__) && defined(FDK_AOSP_BUILD) /* ScoreApp: log/log.h is AOSP-only */
+   else {
+     // Safetynet logging
+     android_errorWriteLog(0x534e4554, "112160868");
+diff --git a/src/framework/ui/uimodule.cpp b/src/framework/ui/uimodule.cpp
+index 7047c7e6..3ce23c51 100644
+--- a/src/framework/ui/uimodule.cpp
++++ b/src/framework/ui/uimodule.cpp
+@@ -42,7 +42,7 @@
+ #elif defined(Q_OS_WIN)
+ #include "internal/platform/windows/windowsplatformtheme.h"
+ #include "internal/platform/windows/winwindowscontroller.h"
+-#elif defined(Q_OS_LINUX)
++#elif (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+ #include "internal/platform/linux/linuxplatformtheme.h"
+ #include "internal/windowscontroller.h"
+ #else
+@@ -83,7 +83,7 @@ void UiModule::registerExports()
+     #elif defined(Q_OS_WIN)
+     m_platformTheme = std::make_shared<WindowsPlatformTheme>();
+     m_windowsController = std::make_shared<WinWindowsController>(iocContext());
+-    #elif defined(Q_OS_LINUX)
++    #elif (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+     m_platformTheme = std::make_shared<LinuxPlatformTheme>();
+     m_windowsController = std::make_shared<WindowsController>();
+     #else
+diff --git a/src/framework/ui/uimodule.h b/src/framework/ui/uimodule.h
+index 10ef06dd..32f86846 100644
+--- a/src/framework/ui/uimodule.h
++++ b/src/framework/ui/uimodule.h
+@@ -37,7 +37,7 @@ class WindowsController;
+ class MacOSPlatformTheme;
+ #elif defined(Q_OS_WIN)
+ class WindowsPlatformTheme;
+-#elif defined(Q_OS_LINUX)
++#elif (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+ class LinuxPlatformTheme;
+ #else
+ class StubPlatformTheme;
+@@ -70,7 +70,7 @@ private:
+     std::shared_ptr<MacOSPlatformTheme> m_platformTheme;
+     #elif defined(Q_OS_WIN)
+     std::shared_ptr<WindowsPlatformTheme> m_platformTheme;
+-    #elif defined(Q_OS_LINUX)
++    #elif (defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID))
+     std::shared_ptr<LinuxPlatformTheme> m_platformTheme;
+     #else
+     std::shared_ptr<StubPlatformTheme> m_platformTheme;
+-- 
+2.55.0
+

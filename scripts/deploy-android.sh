@@ -11,6 +11,9 @@ rm -rf "$BUILD_DIR/android-package/assets/share"
 mkdir -p "$BUILD_DIR/android-package/assets"
 cp -R "$BUILD_DIR"/stage/share/mscore-* "$BUILD_DIR/android-package/assets/share"
 rm -rf "$BUILD_DIR/android-package/assets/share/autobotscripts"
+# androiddeployqt only re-copies android-package/ when its output is missing:
+# its depfile does not list the assets copied after configure.
+rm -f "$BUILD_DIR/src/app/android-build/MuseScoreStudio.apk"
 cmake --build "$BUILD_DIR" --target apk
 BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
 IN=$(ls -t "$BUILD_DIR"/src/app/android-build/build/outputs/apk/release/*-unsigned.apk | head -1)

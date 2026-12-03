@@ -91,7 +91,7 @@ UI issues seen (touch adaptation backlog):
 
 | Metric | Value |
 |---|---|
-| APK size (debug-signed, unstripped) | 227 MB with `share/` assets, 173 MB without. Stripping debug info should cut this substantially. |
+| APK size (debug-signed, unstripped) | 227 MB with `share/` assets, 173 MB without. The packaged native libraries are already stripped by the Android Gradle plugin (`libmscore` is 99 MB stripped, 968 MB with debug info), so stripping will not shrink it further. |
 | Activity start (`am start -W` TotalTime) | 0.3–0.8 s |
 | Process start → main UI context | ~1.3 s |
 | Process start → UI ready (graphics check done) | **~2.6 s** (warm install, second run) |

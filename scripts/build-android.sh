@@ -1,16 +1,35 @@
 #!/usr/bin/env bash
-# Cross-compiles upstream MuseScore with the APP-ANDROID configuration for arm64-v8a.
+# Cross-compiles upstream MuseScore with the APP-ANDROID configuration for arm64-v8a
+# and builds the unsigned APK with share/ packaged as assets.
+# Env: BUILD_DIR (default build-android), BUILD_TYPE (default RelWithDebInfo).
+# Extra arguments are passed to CMake configure (e.g. -DSCOREAPP_APP_ID=...).
+# Build output goes to stderr; stdout is only the unsigned APK path.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env-android.sh
 BUILD_DIR="${BUILD_DIR:-build-android}"
+BUILD_TYPE="${BUILD_TYPE:-RelWithDebInfo}"
+
 "$QT_ANDROID_PATH/bin/qt-cmake" -S upstream -B "$BUILD_DIR" -G Ninja \
-  -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+  -DCMAKE_BUILD_TYPE="$BUILD_TYPE" \
   -DMUSESCORE_BUILD_CONFIGURATION=app-android \
   -DANDROID_ABI=arm64-v8a \
   -DANDROID_PLATFORM=android-29 \
   -DANDROID_SDK_ROOT="$ANDROID_SDK_ROOT" \
   -DANDROID_NDK_ROOT="$ANDROID_NDK_ROOT" \
   -DQT_HOST_PATH="$QT_HOST_PATH" \
-  "$@"
-cmake --build "$BUILD_DIR"
+  "$@" >&2
+cmake --build "$BUILD_DIR" >&2
+
+# Package share/ (templates, fonts, soundfont, workspaces...) as APK assets
+cmake --install "$BUILD_DIR" --prefix "$BUILD_DIR/stage" >/dev/null
+rm -rf "$BUILD_DIR/android-package/assets/share"
+mkdir -p "$BUILD_DIR/android-package/assets"
+cp -R "$BUILD_DIR"/stage/share/mscore-* "$BUILD_DIR/android-package/assets/share"
+rm -rf "$BUILD_DIR/android-package/assets/share/autobotscripts"
+
+# androiddeployqt only re-copies android-package/ when its output is missing:
+# its depfile does not list the assets copied after configure.
+rm -f "$BUILD_DIR/src/app/android-build/MuseScoreStudio.apk"
+cmake --build "$BUILD_DIR" --target apk >&2
+echo "$PWD/$BUILD_DIR/src/app/android-build/build/outputs/apk/release/android-build-release-unsigned.apk"

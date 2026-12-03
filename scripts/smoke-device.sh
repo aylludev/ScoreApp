@@ -2,7 +2,7 @@
 # Device smoke test: launch the app on the connected device and check it stays up
 # without QML load failures or crashes in the "mscore" log tag.
 set -uo pipefail
-PKG="${1:-org.scoreapp.spike}"
+PKG="${1:-org.scoreapp.app}"
 WAIT="${SMOKE_WAIT:-20}"
 ADB="${ADB:-adb}"
 command -v "$ADB" >/dev/null || ADB="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}/platform-tools/adb"

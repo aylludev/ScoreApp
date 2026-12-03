@@ -70,15 +70,33 @@ UI issues seen (touch adaptation backlog):
 
 ## Edit
 
-_pending_
+| Action | Result | Notes |
+|---|---|---|
+| Select a measure (tap) | **PASS** | Rest highlighted; status bar shows "Rest; Measure 1; Beat 1; Staff 1 (Flute)" |
+| Enter notes | **PASS** | Pencil and quarter note tapped on the touch toolbar, then hardware key events C, E, G. Notes engraved and the score re-laid out |
+| Undo | **PASS** via Edit → Undo "Enter note" | `input keycombination` Ctrl+Z had no effect (the command is not available on this Android 12 build), so keyboard shortcuts with modifiers are untested |
+| Redo | **PASS** via Edit → Redo | |
+| Save | **FAIL (expected)** | File → Save → "Save to computer" opens the **native Android SAF picker**. Choosing Downloads creates a **0-byte** file and logs `ProjectActionsController::saveProject [3]`: MuseScore writes to the returned `content://` URI as a filesystem path. No error is shown to the user, and the score stays unsaved (`*Untitled score`). The test file was deleted. |
+| Open file passed at launch | **FAIL** | See Render |
 
 ## Playback
 
-_pending_
+- `MUSE_MODULE_AUDIO` builds and the audio engine starts (`AudioEngine::init` 44.1 kHz / 1024 / stereo) on the spike `NullAudioDriver`. **No sound**, as expected.
+- Confirmed: `src/framework/audio/driver/platform/` has drivers for win, lin, osx, web and jack only; no Android driver exists upstream.
+- The soundfont still fails to load from APK assets (`GeneralSoundFontController::doLoadSoundFonts [401] The file does not exist`). The soundfont path check / FluidSynth use native file APIs, which cannot read `assets:/`. Fix: copy `sound/` to the app files dir on first run.
+- Reference for the real driver: the bundled FluidSynth (`thirdparty/fluidsynth-2.3.3/src/drivers/fluid_oboe.cpp`) has an Oboe driver, and `IAudioDriver` is a small interface (12 methods; see `NullAudioDriver`).
+- Estimate for an Oboe/AAudio `IAudioDriver` + soundfont extraction: **5–8 days**.
 
 ## Measurements
 
-_pending_
+| Metric | Value |
+|---|---|
+| APK size (debug-signed, unstripped, with assets) | 176 MB (165 MB without assets). Stripping debug info should cut this substantially. |
+| Activity start (`am start -W` TotalTime) | 0.3–0.8 s |
+| Process start → main UI context | ~1.3 s |
+| Process start → UI ready (graphics check done) | **~2.6 s** (warm install, second run) |
+| Memory with one small score open (`dumpsys meminfo` TOTAL PSS) | **~477 MB** (RSS 545 MB) |
+| Build time (clean, host M-series Mac) | ~7 min host, about the same for Android |
 
 ## Blockers
 
@@ -98,4 +116,26 @@ _pending_
 
 ## Verdict
 
-_pending_
+### GO WITH RISKS
+
+MuseScore 4.7.7 cross-compiles for Android arm64 with about 15 small, contained patches (`spike/patches/`). On a real tablet it launches into the **full desktop UI**, renders a score with correct engraving, and **edits it** (select, note input, undo, redo). Everything that failed failed for an identified reason with a known fix. Nothing points to a fundamental incompatibility.
+
+### Risks, each sized
+
+| Risk | Why it matters | Estimate |
+|---|---|---|
+| Storage Access Framework open/save (content:// URIs) | Can't save or open user files today | 3–5 days |
+| Audio: Oboe driver + soundfont out of assets | No sound today | 5–8 days |
+| Touch UI adaptation (drawers, hit targets, long-press, portrait layouts, clipped dialogs) | Desktop UI is usable but cramped; some dialogs clip in portrait | largest item: 3–6 weeks |
+| Remove Muse Group branding, promos, cloud/MuseHub UI | Trademark + proprietary services (spec anti-goal) | 1 week |
+| Memory (~477 MB PSS for a tiny score) | Mid-range tablets may kill the app in the background | measure on large scores; 1 week to investigate |
+| Module-set bugs when cloud is OFF (unguarded `museScoreComService()` call sites) | Online "convert" features would crash | 1 day (proper cloud stub service) |
+| Lifecycle (autosave on pause, process death) | Not tested | 2–3 days |
+
+### Input for the milestone 1–6 plan
+
+- **Patches to carry** (`spike/patches/`): platform detection (`OS_IS_ANDROID`), APP-ANDROID config, Linux-branch guards (`Q_OS_LINUX && !Q_OS_ANDROID`), fdk-aac AOSP log guard, cloud-off fixes (service null guard + stub QML signals), appDataPath → assets, Android packaging properties. The spike-only diagnostics (crash handler off, stdio → logcat) should become proper Android logging.
+- **Modules to keep OFF:** cloud, MuseSampler/MuseSounds, update, crashpad, VST, audio plugins, network, learn, autobot, tours, multi-windows. **MIDI** is OFF only for now: an Android MIDI backend (USB/BLE via `android.media.midi`) is needed later.
+- **Assets:** package `share/` minus `autobotscripts`. Everything read through native file APIs (soundfont at least) must be extracted to the files dir on first run.
+- **Package/branding:** `org.scoreapp.spike` today. A real app id, name and icon are needed before any release.
+- **Recommended order:** build/CI foundation → SAF open/save → audio → touch UI → branding cleanup → hardening.

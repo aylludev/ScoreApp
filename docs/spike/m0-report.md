@@ -96,7 +96,7 @@ UI issues seen (touch adaptation backlog):
 | Process start → main UI context | ~1.3 s |
 | Process start → UI ready (graphics check done) | **~2.6 s** (warm install, second run) |
 | Memory with one small score open (`dumpsys meminfo` TOTAL PSS) | **~477 MB** (RSS 545 MB) |
-| Build time (clean, host M-series Mac) | ~7 min host, about the same for Android |
+| Build time (clean, Apple Silicon Mac) | ~7 min (host build, measured). Android build not timed |
 
 ## Blockers
 
@@ -118,7 +118,7 @@ UI issues seen (touch adaptation backlog):
 
 ### GO WITH RISKS
 
-MuseScore 4.7.7 cross-compiles for Android arm64 with about 15 small, contained patches (`spike/patches/`). On a real tablet it launches into the **full desktop UI**, renders a score with correct engraving, and **edits it** (select, note input, undo, redo). Everything that failed failed for an identified reason with a known fix. Nothing points to a fundamental incompatibility.
+MuseScore 4.7.7 cross-compiles for Android arm64 with small, contained changes: **15 files, ~200 added lines** (`spike/patches/` on branch `spike/m0`). On a real tablet it launches into the **full desktop UI**, renders a score with correct engraving, and **edits it** (select, note input, undo, redo). Everything that failed failed for an identified reason with a known fix. Nothing points to a fundamental incompatibility.
 
 ### Risks, each sized
 

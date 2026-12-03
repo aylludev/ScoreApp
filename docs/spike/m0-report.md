@@ -48,11 +48,25 @@ Qt's `androiddeployqt` ran as part of the default build target with no extra wir
 
 ## Launch
 
-_pending_
+Device: **Huawei MatePad 11 (DBY-W09)**, HarmonyOS reporting Android 12, arm64-v8a, 1600×2560. A physical device, not an emulator.
+
+1. **First launch:** the process died about 1.3 s after start, with no tombstone. MuseScore's own `crashCallback` swallowed SIGSEGV and its log goes to stdout (discarded on Android). Two spike diagnostics were added: the crash handler is off on Android (opt-out on host via `SCOREAPP_NATIVE_CRASH`, plus a backtrace dump on macOS), and stdout/stderr are forwarded to logcat with tag `mscore`.
+2. **Root cause (same on host and device):** `ConvertFileToScoreService::init()` dereferences a null `IMuseScoreComService` when `MUSE_MODULE_CLOUD=OFF`, because the cloud stub registers only `IAuthorizationService`. Fixed with a null guard in `init()`. Other call sites (upload, review, delete, fetchQueue) are still unguarded; they are only reached through the online "convert" features.
+3. **Main QML failed to load** (host and device): the stub `CloudScoresView.qml` lacked the signals `revealInFileBrowserRequested`, `viewOnlineRequested` and `deleteScoreRequested`, and the function `refresh()`, all of which `ScoresPage.qml` binds. Added them to the stub.
+4. **Missing resources:** the Linux branch resolved app data to `/usr/local/share/mscore-4.7`. On Android, `appDataPath` is now `assets:/share/`. `share/` (from `cmake --install`, minus `autobotscripts`) is packaged as APK assets via `QT_ANDROID_PACKAGE_SOURCE_DIR`. APK grows from 165 to 176 MB.
+
+Result: the app launches to the full desktop UI (menus, tabs, palettes, note input toolbar, first-run wizard). Touch taps work (`adb input tap` and the user's finger).
 
 ## Render
 
-_pending_
+**PASS.** File → New score → Flute → Done renders a real score: treble clef, 4/4, whole rests, barlines, measure numbers (11, 21, 31), final barline. Glyphs are real Leland/SMuFL glyphs, not boxes. Screenshot: `docs/spike/m0-render.png`.
+
+Not yet working: opening a file passed at launch (`am start -e applicationArguments <path>`). Qt's extra name is correct (verified in `Qt6Android.jar`), but MuseScore does not open it. Opening via the Storage Access Framework (SAF) is not implemented yet.
+
+UI issues seen (touch adaptation backlog):
+- The New Score dialog is clipped on the right in portrait.
+- Home page bottom buttons overlap ("New" over "Score manager (online)").
+- Muse Group promos (MuseSounds Pro, MuseHub) appear on first run. These must be removed for our product (trademark and proprietary services).
 
 ## Edit
 
@@ -70,7 +84,8 @@ _pending_
 
 | # | Blocker | Fix / workaround | Effort for real fix |
 |---|---|---|---|
-| 1 | Host (macOS) build of the APP-ANDROID module set crashes on startup (SIGSEGV) | none yet; needs backtrace | unknown |
+| 1 | APP-ANDROID module set crashed on startup (host + device) | **fixed**: null guard in ConvertFileToScoreService + cloud QML stub signals | upstream-quality fix: make cloud stub register IMuseScoreComService stub — ~1 day |
+| 2 | Opening a score passed at launch does nothing | not fixed in spike | SAF + intent handling is milestone 2 work — ~3–5 days |
 
 ## Stubs
 
@@ -78,6 +93,8 @@ _pending_
 |---|---|---|---|
 | audio driver | `NullAudioDriver` (silent, accepts any spec) | no Android audio driver upstream | no sound until Oboe driver exists |
 | MIDI, MIDI remote | modules OFF | Linux backend is ALSA | no MIDI keyboard input |
+| main.cpp crash handler | disabled on Android | need native tombstones | spike diagnostic only |
+| ConvertFileToScoreService | null guard only in init() | cloud OFF | online convert would still crash |
 
 ## Verdict
 

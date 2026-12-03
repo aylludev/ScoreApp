@@ -1,7 +1,7 @@
 From b1861e8f7ffa484a31ff62795da0d5290d8a2431 Mon Sep 17 00:00:00 2001
 From: ScoreApp <amawta@MacBook-Air-de-Amawta.local>
 Date: Wed, 2 Dec 2026 17:22:53 -0500
-Subject: [PATCH 2/2] build: compile for Android (null audio driver,
+Subject: [PATCH 2/3] build: compile for Android (null audio driver,
  Linux-branch guards, fdk-aac AOSP log)
 
 ---

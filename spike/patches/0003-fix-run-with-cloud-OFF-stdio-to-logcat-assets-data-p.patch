@@ -1,0 +1,187 @@
+From 455d528f101c1c07305f12cb6ff109bbcfd20192 Mon Sep 17 00:00:00 2001
+From: ScoreApp <amawta@MacBook-Air-de-Amawta.local>
+Date: Thu, 3 Dec 2026 17:36:33 -0500
+Subject: [PATCH 3/3] fix: run with cloud OFF, stdio to logcat, assets data
+ path, android packaging
+
+---
+ src/app/CMakeLists.txt                        | 11 +++-
+ src/app/main.cpp                              | 59 ++++++++++++++++++-
+ .../global/internal/globalconfiguration.cpp   |  3 +
+ .../cloud/qml/Muse/Cloud/CloudScoresView.qml  |  7 +++
+ .../internal/convertfiletoscoreservice.cpp    | 18 +++---
+ 5 files changed, 87 insertions(+), 11 deletions(-)
+
+diff --git a/src/app/CMakeLists.txt b/src/app/CMakeLists.txt
+index 57f3aa81..b4bf3a1b 100644
+--- a/src/app/CMakeLists.txt
++++ b/src/app/CMakeLists.txt
+@@ -427,7 +427,16 @@ elseif(OS_IS_WASM)
+     )
+ 
+ elseif(OS_IS_ANDROID)
+-    # Packaging is done by androiddeployqt (apk target), no install step
++    # Packaging is done by androiddeployqt (apk target), no install step.
++    # share/ is copied into ${SCOREAPP_ANDROID_PACKAGE_DIR}/assets/share by scripts/deploy-android.sh
++    set(SCOREAPP_ANDROID_PACKAGE_DIR "${CMAKE_BINARY_DIR}/android-package" CACHE PATH "Android package source dir")
++    file(MAKE_DIRECTORY "${SCOREAPP_ANDROID_PACKAGE_DIR}/assets")
++    set_target_properties(MuseScoreStudio PROPERTIES
++        QT_ANDROID_PACKAGE_SOURCE_DIR "${SCOREAPP_ANDROID_PACKAGE_DIR}"
++        QT_ANDROID_PACKAGE_NAME "org.scoreapp.spike"
++        QT_ANDROID_APP_NAME "ScoreApp spike"
++        QT_ANDROID_MIN_SDK_VERSION 29
++    )
+ 
+ else()
+     message(FATAL_ERROR "Unsupported Platform: ${CMAKE_HOST_SYSTEM_NAME}")
+diff --git a/src/app/main.cpp b/src/app/main.cpp
+index 7d0129c5..6bbbe778 100644
+--- a/src/app/main.cpp
++++ b/src/app/main.cpp
+@@ -36,6 +36,40 @@
+ 
+ #include "log.h"
+ 
++#ifdef Q_OS_MACOS
++#include <execinfo.h>
++#endif
++
++#ifdef Q_OS_ANDROID
++#include <android/log.h>
++#include <thread>
++#include <unistd.h>
++
++// ScoreApp spike: forward stdout/stderr (where the Muse logger writes) to logcat, tag "mscore".
++static void redirectStdioToLogcat()
++{
++    static int pfd[2];
++    setvbuf(stdout, nullptr, _IOLBF, 0);
++    setvbuf(stderr, nullptr, _IONBF, 0);
++    if (pipe(pfd) != 0) {
++        return;
++    }
++    dup2(pfd[1], STDOUT_FILENO);
++    dup2(pfd[1], STDERR_FILENO);
++    std::thread([]() {
++        char buf[1024];
++        ssize_t n;
++        while ((n = read(pfd[0], buf, sizeof(buf) - 1)) > 0) {
++            if (buf[n - 1] == '\n') {
++                --n;
++            }
++            buf[n] = 0;
++            __android_log_write(ANDROID_LOG_INFO, "mscore", buf);
++        }
++    }).detach();
++}
++#endif
++
+ #ifndef MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT
+ static void crashCallback(int signum)
+ {
+@@ -52,6 +86,13 @@ static void crashCallback(int signum)
+         break;
+     }
+     LOGE() << "Oops! Application crashed with signal: [" << signum << "] " << signame << "-" << sigdescript;
++#ifdef Q_OS_MACOS
++    {   // ScoreApp spike: dump a backtrace to stderr
++        void* frames[64];
++        int count = backtrace(frames, 64);
++        backtrace_symbols_fd(frames, count, 2);
++    }
++#endif
+     exit(EXIT_FAILURE);
+ }
+ 
+@@ -68,10 +109,22 @@ static void app_init_qrc()
+ 
+ int main(int argc, char** argv)
+ {
++#ifdef Q_OS_ANDROID
++    redirectStdioToLogcat();
++#endif
++
+ #ifndef MUSE_MODULE_DIAGNOSTICS_CRASHPAD_CLIENT
+-    signal(SIGSEGV, crashCallback);
+-    signal(SIGILL, crashCallback);
+-    signal(SIGFPE, crashCallback);
++    // ScoreApp spike: let the OS produce native crash reports (Android tombstones,
++    // macOS .ips) instead of swallowing the signal.
++#ifndef Q_OS_ANDROID
++    if (!getenv("SCOREAPP_NATIVE_CRASH")) {
++        signal(SIGSEGV, crashCallback);
++        signal(SIGILL, crashCallback);
++        signal(SIGFPE, crashCallback);
++    }
++#else
++    (void)crashCallback;
++#endif
+ #endif
+ 
+     // ====================================================
+diff --git a/src/framework/global/internal/globalconfiguration.cpp b/src/framework/global/internal/globalconfiguration.cpp
+index 20440fe7..a446428f 100644
+--- a/src/framework/global/internal/globalconfiguration.cpp
++++ b/src/framework/global/internal/globalconfiguration.cpp
+@@ -76,6 +76,9 @@ QString GlobalConfiguration::resolveAppDataPath() const
+     return dir.absolutePath() + "/";
+ #elif defined(Q_OS_WASM)
+     return "/files/share";
++#elif defined(Q_OS_ANDROID)
++    // ScoreApp spike: share/ is packaged as APK assets (read-only)
++    return "assets:/share/";
+ #else
+     // Try relative path (needed for portable AppImage and non-standard installations)
+     QDir dir(QCoreApplication::applicationDirPath() + QString("/../share/" MUSE_APP_INSTALL_NAME));
+diff --git a/src/framework/stubs/cloud/qml/Muse/Cloud/CloudScoresView.qml b/src/framework/stubs/cloud/qml/Muse/Cloud/CloudScoresView.qml
+index 0ad975ca..2ea7be32 100644
+--- a/src/framework/stubs/cloud/qml/Muse/Cloud/CloudScoresView.qml
++++ b/src/framework/stubs/cloud/qml/Muse/Cloud/CloudScoresView.qml
+@@ -18,8 +18,15 @@ Rectangle {
+     property NavigationSection navigationSection
+     property int navigationOrder
+ 
++    // ScoreApp spike: keep the stub's API in sync with the real CloudScoresView,
++    // which ScoresPage.qml binds to.
+     signal createNewScoreRequested()
+     signal openScoreRequested(var scorePath, var displayName)
++    signal revealInFileBrowserRequested(var scorePath)
++    signal viewOnlineRequested(var scoreId)
++    signal deleteScoreRequested(var scoreId, var scoreName)
++
++    function refresh() {}
+ 
+     StyledTextLabel {
+         anchors.centerIn: parent
+diff --git a/src/project/internal/convertfiletoscoreservice.cpp b/src/project/internal/convertfiletoscoreservice.cpp
+index 8b584418..12feda48 100644
+--- a/src/project/internal/convertfiletoscoreservice.cpp
++++ b/src/project/internal/convertfiletoscoreservice.cpp
+@@ -138,13 +138,17 @@ void ConvertFileToScoreService::init()
+     m_config.audio2score.link.allowedSources = LinkSource::YouTube | LinkSource::AudioCom;
+ 
+     //! NOTE: prefetch and cache convert config
+-    museScoreComService()->convert()->fetchConfig().onResolve(this, [this](const RetVal<ConvertConfig>& config) {
+-        if (!config.ret) {
+-            LOGE() << "Could not prefetch convert config: " << config.ret.toString();
+-        } else {
+-            m_config = config.val;
+-        }
+-    });
++    //! ScoreApp spike: the service is absent when MUSE_MODULE_CLOUD is OFF
++    //! (the cloud stub module registers only IAuthorizationService).
++    if (museScoreComService()) {
++        museScoreComService()->convert()->fetchConfig().onResolve(this, [this](const RetVal<ConvertConfig>& config) {
++            if (!config.ret) {
++                LOGE() << "Could not prefetch convert config: " << config.ret.toString();
++            } else {
++                m_config = config.val;
++            }
++        });
++    }
+ 
+     multiwindowsProvider()->resourceChanged().onReceive(this, [this](const std::string& resourceName) {
+         if (resourceName == WATCHED_CONVERTS_RESOURCE_NAME && !m_isSaving) {
+-- 
+2.55.0
+

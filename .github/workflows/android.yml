@@ -2,20 +2,28 @@ name: Android
 
 on:
   push:
-    branches: ['**']
+    branches: [main]
     tags: ['v*']
   pull_request:
 
 permissions:
-  contents: write  # draft releases on tags
+  contents: read
+
+defaults:
+  run:
+    shell: bash  # runs as bash -eo pipefail: a failing build can't hide behind a pipe
+
+env:
+  QT_VERSION: 6.10.2
+  NDK_VERSION: 27.2.12479018
+  # Must match the SDK pinned in upstream/src/app/CMakeLists.txt
+  ANDROID_PLATFORM_PKG: platforms;android-36
+  BUILD_TOOLS_PKG: build-tools;36.0.0
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
-    env:
-      QT_VERSION: 6.10.2
-      NDK_VERSION: 27.2.12479018
     steps:
       - name: Free disk space
         run: |
@@ -25,6 +33,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          persist-credentials: false
 
       - uses: actions/setup-java@v4
         with:
@@ -58,8 +67,8 @@ jobs:
           cache: true
           cache-key-prefix: qt-android
 
-      - name: Install Android NDK
-        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+      - name: Install Android SDK packages
+        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM_PKG" "$BUILD_TOOLS_PKG" >/dev/null
 
       - name: Set toolchain paths
         run: |
@@ -82,11 +91,37 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: scoreapp-unsigned-apk
-          path: build-android/src/app/android-build/build/outputs/apk/release/*-unsigned.apk
+          path: build-android/src/app/android-build/build/outputs/apk/release/android-build-release-unsigned.apk
+          if-no-files-found: error
           retention-days: 7
 
-      - name: Package signed release
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    # Signing and publishing run apart from the build: only this job sees the keystore
+    # and a write token, and it only runs for version tags.
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android build tools
+        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$BUILD_TOOLS_PKG" >/dev/null
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: scoreapp-unsigned-apk
+          path: unsigned
+
+      - name: Sign release APK
         env:
           SCOREAPP_KEYSTORE_BASE64: ${{ secrets.SCOREAPP_KEYSTORE_BASE64 }}
           SCOREAPP_KEYSTORE_PASSWORD: ${{ secrets.SCOREAPP_KEYSTORE_PASSWORD }}
@@ -95,15 +130,14 @@ jobs:
           SCOREAPP_VERSION: ${{ github.ref_name }}
         run: |
           export SCOREAPP_KEYSTORE="$RUNNER_TEMP/release.jks"
+          trap 'rm -f "$SCOREAPP_KEYSTORE"' EXIT
           echo "$SCOREAPP_KEYSTORE_BASE64" | base64 -d > "$SCOREAPP_KEYSTORE"
-          bash scripts/package-release.sh
-          rm -f "$SCOREAPP_KEYSTORE"
+          UNSIGNED_APK="$PWD/unsigned/android-build-release-unsigned.apk" bash scripts/package-release.sh
 
       - name: Draft GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" --draft --title "ScoreApp $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --title "ScoreApp $GITHUB_REF_NAME" \
             --notes "Source: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_REF_NAME (GPL-3.0; includes the upstream submodule commit)" \
             dist/*.apk dist/*.sha256

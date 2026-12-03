@@ -30,6 +30,9 @@ rm -rf "$BUILD_DIR/android-package/assets/share/autobotscripts"
 
 # androiddeployqt only re-copies android-package/ when its output is missing:
 # its depfile does not list the assets copied after configure.
-rm -f "$BUILD_DIR/src/app/android-build/MuseScoreStudio.apk"
+# Remove the previous output too, so a stale APK can never be reported as this build's.
+UNSIGNED="$PWD/$BUILD_DIR/src/app/android-build/build/outputs/apk/release/android-build-release-unsigned.apk"
+rm -f "$BUILD_DIR/src/app/android-build/MuseScoreStudio.apk" "$UNSIGNED"
 cmake --build "$BUILD_DIR" --target apk >&2
-echo "$PWD/$BUILD_DIR/src/app/android-build/build/outputs/apk/release/android-build-release-unsigned.apk"
+[[ -s "$UNSIGNED" ]] || { echo "build-android.sh: release APK not produced: $UNSIGNED" >&2; exit 1; }
+echo "$UNSIGNED"

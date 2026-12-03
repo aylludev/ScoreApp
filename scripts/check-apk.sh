@@ -13,4 +13,9 @@ grep -qx "lib/arm64-v8a/libmscore_arm64-v8a.so" <<<"$LIST" || fail "native libra
 grep -q "^assets/share/templates/" <<<"$LIST" || fail "templates missing"
 MIN=$("$AAPT2" dump badging "$APK" | sed -n "s/^minSdkVersion:'\([0-9]*\)'.*/\1/p")
 [[ "$MIN" == "29" ]] || fail "minSdkVersion is '$MIN', expected 29"
+BADGING=$("$AAPT2" dump badging "$APK")
+COMPILE=$(sed -n "s/.*compileSdkVersion='\([0-9]*\)'.*/\1/p" <<<"$BADGING" | head -1)
+TARGET=$(sed -n "s/^targetSdkVersion:'\([0-9]*\)'.*/\1/p" <<<"$BADGING")
+[[ "$COMPILE" == "36" ]] || fail "compileSdkVersion is '$COMPILE', expected 36 (pinned in src/app/CMakeLists.txt)"
+[[ "$TARGET" == "36" ]] || fail "targetSdkVersion is '$TARGET', expected 36"
 echo "CHECK APK PASS ($APK)"

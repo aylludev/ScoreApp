@@ -1,0 +1,109 @@
+name: Android
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: write  # draft releases on tags
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    env:
+      QT_VERSION: 6.10.2
+      NDK_VERSION: 27.2.12479018
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install build tools
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+
+      - name: Install Qt (host)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          arch: linux_gcc_64
+          modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets'
+          dir: ${{ runner.temp }}
+          cache: true
+          cache-key-prefix: qt-host
+
+      - name: Install Qt (Android)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: all_os
+          target: android
+          arch: android_arm64_v8a
+          modules: 'qt5compat qtnetworkauth qtshadertools qtwebsockets'
+          dir: ${{ runner.temp }}
+          cache: true
+          cache-key-prefix: qt-android
+
+      - name: Install Android NDK
+        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "platforms;android-35" "build-tools;35.0.0" >/dev/null
+
+      - name: Set toolchain paths
+        run: |
+          {
+            echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/$NDK_VERSION"
+            echo "QT_HOST_PATH=${{ runner.temp }}/Qt/$QT_VERSION/gcc_64"
+            echo "QT_ANDROID_PATH=${{ runner.temp }}/Qt/$QT_VERSION/android_arm64_v8a"
+          } >> "$GITHUB_ENV"
+
+      - name: Check toolchain
+        run: bash scripts/check-env.sh
+
+      - name: Build APK
+        run: bash scripts/build-android.sh | tee unsigned-apk-path.txt
+
+      - name: Check APK
+        run: bash scripts/check-apk.sh "$(tail -1 unsigned-apk-path.txt)"
+
+      - name: Upload unsigned APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: scoreapp-unsigned-apk
+          path: build-android/src/app/android-build/build/outputs/apk/release/*-unsigned.apk
+          retention-days: 7
+
+      - name: Package signed release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SCOREAPP_KEYSTORE_BASE64: ${{ secrets.SCOREAPP_KEYSTORE_BASE64 }}
+          SCOREAPP_KEYSTORE_PASSWORD: ${{ secrets.SCOREAPP_KEYSTORE_PASSWORD }}
+          SCOREAPP_KEY_ALIAS: ${{ secrets.SCOREAPP_KEY_ALIAS }}
+          SCOREAPP_KEY_PASSWORD: ${{ secrets.SCOREAPP_KEY_PASSWORD }}
+          SCOREAPP_VERSION: ${{ github.ref_name }}
+        run: |
+          export SCOREAPP_KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "$SCOREAPP_KEYSTORE_BASE64" | base64 -d > "$SCOREAPP_KEYSTORE"
+          bash scripts/package-release.sh
+          rm -f "$SCOREAPP_KEYSTORE"
+
+      - name: Draft GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --draft --title "ScoreApp $GITHUB_REF_NAME" \
+            --notes "Source: https://github.com/$GITHUB_REPOSITORY/tree/$GITHUB_REF_NAME (GPL-3.0; includes the upstream submodule commit)" \
+            dist/*.apk dist/*.sha256

@@ -27,6 +27,9 @@ rm -rf "$BUILD_DIR/android-package/assets/share"
 mkdir -p "$BUILD_DIR/android-package/assets"
 cp -R "$BUILD_DIR"/stage/share/mscore-* "$BUILD_DIR/android-package/assets/share"
 rm -rf "$BUILD_DIR/android-package/assets/share/autobotscripts"
+# Checked-in Android sources (manifest, activity) on top of what Qt generates.
+rm -rf "$BUILD_DIR/android-package/src" "$BUILD_DIR/android-package/AndroidManifest.xml"
+cp -R android/. "$BUILD_DIR/android-package/"
 
 # androiddeployqt only re-copies android-package/ when its output is missing:
 # its depfile does not list the assets copied after configure.

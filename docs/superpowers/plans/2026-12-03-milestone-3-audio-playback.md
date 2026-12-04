@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Work continues on top of milestone 1: outer branch `m3/audio` cut from `m1/build-foundation`; upstream branch `scoreapp/main`.
+- Work continues on top of milestone 1: outer branch `m3/audio` rebased onto `main` (milestones 1 and 2 merged); upstream branch `scoreapp/main` (head `962f29be`). The milestone 2 logs already show the symptom Task 1 fixes (`Not found: MS Basic`).
 - Callback contract (from `IAudioDriver` and the ALSA driver): interleaved **float32**, `len` in bytes = `frames × channels × sizeof(float)`.
 - Output: stereo, the sample rate the device reports natively (no resampling in AAudio), performance mode `AAUDIO_PERFORMANCE_MODE_LOW_LATENCY`, sharing mode shared.
 - Soundfont copy target: `QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/sound"`. Copy only when a file is missing or its size differs from the asset.
@@ -34,7 +34,7 @@
 **Files:**
 - Create in upstream: `src/framework/audio/main/internal/platform/android/androidsoundfontinstaller.{h,cpp}` with `muse::audio::AndroidSoundFontInstaller`. Its static method `io::path_t installBundledSoundFonts(const io::path_t& assetsDir, const io::path_t& targetDir)` copies every file in `assetsDir` (non-recursive) to `targetDir`. Copy only files that are missing or differ in size. Write to `.part`, then rename. Return `targetDir`, or an empty path if a copy failed (logged with LOGE).
 - Modify: `src/framework/audio/main/internal/audioconfiguration.cpp` `soundFontDirectories()`. On `Q_OS_ANDROID`, push the installer's result for `appDataPath() + "/sound"` instead of `appDataPath()`. Call the installer once and cache the result in a function-local static.
-- Modify: `src/framework/audio/main/CMakeLists.txt` (or the audio module's sources list) to add the files on Android.
+- Modify: `src/framework/audio/main/CMakeLists.txt` to add the files on Android. It already splits by platform (`platform/web` vs `platform/general` soundfont controllers).
 
 **Interfaces:**
 - Produces: `AndroidSoundFontInstaller::installBundledSoundFonts(assetsDir, targetDir) -> io::path_t`.
@@ -59,9 +59,9 @@
   - `close()` stops and closes the stream and logs `xruns: <count>`.
   - `availableOutputDeviceBufferSizes()` returns `{256, 512, 1024, 2048}`. `availableOutputDeviceSampleRates()` returns `{44100, 48000}`.
   - Lifecycle: in `init()`, connect to `QGuiApplication::applicationStateChanged`. On `Qt::ApplicationSuspended`, request a stop; on `Qt::ApplicationActive`, if the driver is opened, request a start.
-- Modify: `audiodriverfactory.cpp`. The Android branch lists and creates `"AAudio"`. Remove `nullaudiodriver.h`.
+- Modify: `src/framework/audio/main/internal/audiodriverfactory.cpp`. The Android branch (today `#ifdef Q_OS_ANDROID` includes `nullaudiodriver.h`) lists and creates `"AAudio"`. Remove `nullaudiodriver.h`.
 - Modify: `audioconfiguration.cpp`. The Android default API is `"AAudio"`.
-- Modify: the audio CMake sources to add the files on Android, and link `aaudio`.
+- Modify: `src/framework/audio/driver/CMakeLists.txt`. It has no Android branch today (the null driver is header-only): add an `elseif(OS_IS_ANDROID)` branch (set in `buildscripts/cmake/GetPlatformInfo.cmake`) with the driver files, and link `aaudio`.
 
 **Interfaces:**
 - Consumes: `IAudioDriver` (`src/framework/audio/iaudiodriver.h`).

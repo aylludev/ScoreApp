@@ -10,7 +10,7 @@ Device: Huawei tablet (Android, arm64-v8a). Build: `scoreapp/main` with M2 commi
 | Re-save to the same document, longer and shorter | Both valid (`unzip -t` clean). Writing uses `ContentResolver` mode `"wt"`, which truncates. |
 | Open from the picker | The score opens from a local working copy. A MuseScore 2.0.2 file migrates and saves as v4 (82 759 B). |
 | Desktop round trip | Official MuseScore 4 (macOS) converts tablet-saved files to PDF (exit 0). |
-| Reopen from Recent after an app restart | Saves back to the document. Qt's picker already persists the URI grant. |
+| Reopen from Recent after an app restart | Re-imports the document first, so edits made elsewhere are kept, then saves back to it. |
 | Document no longer writable | "Your score could not be saved" with a **Save as…** button. The score stays marked unsaved, and the rescue copy keeps the edits. |
 | Open a second score while one is open | Asks to save the current score, then replaces it. Android has one window. |
 | "Open with" from the Files app (cold and warm start) | Opens the score. With unsaved changes, it asks to save first. |
@@ -28,4 +28,7 @@ Device: Huawei tablet (Android, arm64-v8a). Build: `scoreapp/main` with M2 commi
 
 - Document providers often label `.mscz` as `application/octet-stream` and hide the file name. ScoreApp therefore accepts any `octet-stream` from `content://`, and rejects non-scores with an error.
 - Opening an older-format score asks for Save As. This is upstream behaviour.
+- Imports run on the UI thread (copied in chunks). A very large score can freeze the UI while it is copied.
+- Saves to cloud providers (Drive, OneDrive) have not been tested on a device. Only the local Downloads provider has.
+- The same document reached through different URIs (`raw:`, `msf:`, `document/N`) gets separate working copies and duplicate Recent entries. Each copy is re-imported from the document when it is opened.
 - Playback errors in the logs (`Not found: MS Basic`) belong to Milestone 3 (audio).

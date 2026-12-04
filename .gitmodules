@@ -1,3 +1,4 @@
 [submodule "upstream"]
 	path = upstream
-	url = https://github.com/musescore/MuseScore.git
+	url = https://github.com/aylludev/MuseScore.git
+	branch = scoreapp/spike-m0

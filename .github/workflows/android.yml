@@ -68,7 +68,7 @@ jobs:
           cache-key-prefix: qt-android
 
       - name: Install Android SDK packages
-        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM_PKG" "$BUILD_TOOLS_PKG" >/dev/null
+        run: (yes || true) | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" "$ANDROID_PLATFORM_PKG" "$BUILD_TOOLS_PKG" >/dev/null
 
       - name: Set toolchain paths
         run: |
@@ -114,7 +114,7 @@ jobs:
           java-version: '17'
 
       - name: Install Android build tools
-        run: yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$BUILD_TOOLS_PKG" >/dev/null
+        run: (yes || true) | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "$BUILD_TOOLS_PKG" >/dev/null
 
       - uses: actions/download-artifact@v4
         with:

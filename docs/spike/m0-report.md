@@ -53,7 +53,7 @@ Device: **Huawei MatePad 11 (DBY-W09)**, HarmonyOS reporting Android 12, arm64-v
 1. **First launch:** the process died about 1.3 s after start, with no tombstone. MuseScore's own `crashCallback` swallowed SIGSEGV and its log goes to stdout (discarded on Android). Two spike diagnostics were added: the crash handler is off on Android (opt-out on host via `SCOREAPP_NATIVE_CRASH`, plus a backtrace dump on macOS), and stdout/stderr are forwarded to logcat with tag `mscore`.
 2. **Root cause (same on host and device):** `ConvertFileToScoreService::init()` dereferences a null `IMuseScoreComService` when `MUSE_MODULE_CLOUD=OFF`, because the cloud stub registers only `IAuthorizationService`. Fixed with a null guard in `init()`. Other call sites (upload, review, delete, fetchQueue) are still unguarded; they are only reached through the online "convert" features.
 3. **Main QML failed to load** (host and device): the stub `CloudScoresView.qml` lacked the signals `revealInFileBrowserRequested`, `viewOnlineRequested` and `deleteScoreRequested`, and the function `refresh()`, all of which `ScoresPage.qml` binds. Added them to the stub.
-4. **Missing resources:** the Linux branch resolved app data to `/usr/local/share/mscore-4.7`. On Android, `appDataPath` is now `assets:/share/`. `share/` (from `cmake --install`, minus `autobotscripts`) is packaged as APK assets via `QT_ANDROID_PACKAGE_SOURCE_DIR`. APK grows from 165 to 176 MB.
+4. **Missing resources:** the Linux branch resolved app data to `/usr/local/share/mscore-4.7`. On Android, `appDataPath` is now `assets:/share/`. `share/` (from `cmake --install`, minus `autobotscripts`) is packaged as APK assets via `QT_ANDROID_PACKAGE_SOURCE_DIR`. During the spike this step was silently skipped (see the Playback correction); fixed in milestone 1, where the APK grows from 173 to 227 MB.
 
 Result: the app launches to the full desktop UI (menus, tabs, palettes, note input toolbar, first-run wizard). Touch taps work (`adb input tap` and the user's finger).
 
@@ -83,7 +83,7 @@ UI issues seen (touch adaptation backlog):
 
 - `MUSE_MODULE_AUDIO` builds and the audio engine starts (`AudioEngine::init` 44.1 kHz / 1024 / stereo) on the spike `NullAudioDriver`. **No sound**, as expected.
 - Confirmed: `src/framework/audio/driver/platform/` has drivers for win, lin, osx, web and jack only; no Android driver exists upstream.
-- The soundfont still fails to load from APK assets (`GeneralSoundFontController::doLoadSoundFonts [401] The file does not exist`). The soundfont path check / FluidSynth use native file APIs, which cannot read `assets:/`. Fix: copy `sound/` to the app files dir on first run.
+- **Correction (milestone 1):** the spike's tablet runs used an APK **without** `share/` assets. Ninja skipped `androiddeployqt` because its depfile does not list assets copied after configure, so the 401 error below came from a missing file. With assets really packaged, the soundfont is found and then fails in FluidSynth: `SoundFontRepository::doAddSoundFont | Failed parse SoundFont presets for assets:/share/sound/MS Basic.sf3`. The conclusion stands: FluidSynth uses native file APIs, which cannot read `assets:/`. Fix: copy `sound/` to the app files dir on first run.
 - Reference for the real driver: the bundled FluidSynth (`thirdparty/fluidsynth-2.3.3/src/drivers/fluid_oboe.cpp`) has an Oboe driver, and `IAudioDriver` is a small interface (12 methods; see `NullAudioDriver`).
 - Estimate for an Oboe/AAudio `IAudioDriver` + soundfont extraction: **5–8 days**.
 
@@ -91,11 +91,11 @@ UI issues seen (touch adaptation backlog):
 
 | Metric | Value |
 |---|---|
-| APK size (debug-signed, unstripped, with assets) | 176 MB (165 MB without assets). Stripping debug info should cut this substantially. |
+| APK size (debug-signed, unstripped) | 227 MB with `share/` assets, 173 MB without. The packaged native libraries are already stripped by the Android Gradle plugin (`libmscore` is 99 MB stripped, 968 MB with debug info), so stripping will not shrink it further. |
 | Activity start (`am start -W` TotalTime) | 0.3–0.8 s |
 | Process start → main UI context | ~1.3 s |
 | Process start → UI ready (graphics check done) | **~2.6 s** (warm install, second run) |
-| Memory with one small score open (`dumpsys meminfo` TOTAL PSS) | **~477 MB** (RSS 545 MB) |
+| Memory with one small score open (`dumpsys meminfo` TOTAL PSS) | **~477 MB** (RSS 545 MB); home screen only, with assets: ~331 MB |
 | Build time (clean, Apple Silicon Mac) | ~7 min (host build, measured). Android build not timed |
 
 ## Blockers

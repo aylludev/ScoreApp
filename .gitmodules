@@ -1,0 +1,4 @@
+[submodule "upstream"]
+	path = upstream
+	url = https://github.com/aylludev/MuseScore.git
+	branch = scoreapp/main

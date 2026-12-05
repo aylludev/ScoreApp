@@ -1,0 +1,199 @@
+diff --git a/src/notationscene/qml/MuseScore/NotationScene/abstractnotationpaintview.cpp b/src/notationscene/qml/MuseScore/NotationScene/abstractnotationpaintview.cpp
+index bd6f5f6d..8396391a 100644
+--- a/src/notationscene/qml/MuseScore/NotationScene/abstractnotationpaintview.cpp
++++ b/src/notationscene/qml/MuseScore/NotationScene/abstractnotationpaintview.cpp
+@@ -22,6 +22,9 @@
+ #include "abstractnotationpaintview.h"
+ 
+ #include <QCursor>
++#include <QGuiApplication>
++#include <QInputMethod>
++#include <QLoggingCategory>
+ #include <QPainter>
+ #include <QMimeData>
+ 
+@@ -287,14 +290,67 @@ void AbstractNotationPaintView::onLoadNotation(INotationPtr)
+ 
+     interaction->textEditingStarted().onNotify(this, [this]() {
+         setFlag(ItemAcceptsInputMethod, true);
++#ifdef Q_OS_ANDROID
++        {
++            // SCOREAPP-IME temporary diagnostics: log every input method event, whoever receives it
++            struct ScoreAppImeSpy : public QObject {
++                bool eventFilter(QObject* receiver, QEvent* e) override
++                {
++                    if (e->type() == QEvent::InputMethod) {
++                        auto ime = static_cast<QInputMethodEvent*>(e);
++                        LOGI() << "SCOREAPP-IME spy receiver=" << receiver->metaObject()->className()
++                               << " commit=" << ime->commitString() << " preedit=" << ime->preeditString();
++                    }
++                    return false;
++                }
++            };
++            static ScoreAppImeSpy* spy = nullptr;
++            if (!spy) {
++                spy = new ScoreAppImeSpy();
++                qApp->installEventFilter(spy);
++                QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.input.methods.debug=true"));
++                static QtMessageHandler previousHandler = nullptr;
++                previousHandler = qInstallMessageHandler([](QtMsgType type, const QMessageLogContext& ctx, const QString& msg) {
++                    if (ctx.category && std::strcmp(ctx.category, "qt.qpa.input.methods") == 0) {
++                        LOGI() << "SCOREAPP-QT " << msg;
++                        return;
++                    }
++                    if (previousHandler) {
++                        previousHandler(type, ctx, msg);
++                    }
++                });
++            }
++        }
++        // This item starts accepting input method text while it already has focus, so Qt skips what it
++        // normally does on a focus change. Without it, Android shows the keyboard first and restarts the
++        // input connection afterwards, which leaves the keyboard on a stale connection that drops text.
++        if (!hasActiveFocus()) {
++            forceFocusIn();
++        }
++        QInputMethod* inputMethod = QGuiApplication::inputMethod();
++        inputMethod->setInputItemTransform(QTransform::fromTranslate(mapToScene(QPointF(0, 0)).x(),
++                                                                     mapToScene(QPointF(0, 0)).y()));
++        inputMethod->setInputItemRectangle(QRectF(0, 0, width(), height()));
++        inputMethod->reset(); // restarts the connection with this item's options before it is shown
++        // Programmatic focus never opens the soft keyboard on Android
++        inputMethod->show();
++        LOGI() << "SCOREAPP-IME show, focusObject=" << (QGuiApplication::focusObject() ? QGuiApplication::focusObject()->metaObject()->className() : "null")
++               << " isThis=" << (QGuiApplication::focusObject() == this) << " hasActiveFocus=" << hasActiveFocus()
++               << " acceptsIM=" << bool(flags() & ItemAcceptsInputMethod);
++#else
+         setFocus(false); // Remove focus once so that the IME reloads the state
+         forceFocusIn();
++#endif
+     });
+ 
+     interaction->textEditingEnded().onReceive(this, [this](const engraving::TextBase*) {
+         setFlag(ItemAcceptsInputMethod, false);
++#ifdef Q_OS_ANDROID
++        QGuiApplication::inputMethod()->hide();
++#else
+         setFocus(false); // Remove focus once so that the IME reloads the state
+         forceFocusIn();
++#endif
+     });
+ 
+     interaction->dropChanged().onNotify(this, [this]() {
+@@ -1302,6 +1358,7 @@ bool AbstractNotationPaintView::shortcutOverride(QKeyEvent* event)
+ 
+ void AbstractNotationPaintView::keyPressEvent(QKeyEvent* event)
+ {
++    LOGI() << "SCOREAPP-IME key=" << event->key() << " text=" << event->text();
+     if (isInited()) {
+         m_inputController->keyPressEvent(event);
+     }
+@@ -1359,6 +1416,8 @@ bool AbstractNotationPaintView::event(QEvent* event)
+ 
+ void AbstractNotationPaintView::inputMethodEvent(QInputMethodEvent* event)
+ {
++    LOGI() << "SCOREAPP-IME event commit=" << event->commitString() << " preedit=" << event->preeditString()
++           << " replace=" << event->replacementStart() << "/" << event->replacementLength();
+     if (isInited()) {
+         m_inputController->inputMethodEvent(event);
+     }
+@@ -1367,7 +1426,9 @@ void AbstractNotationPaintView::inputMethodEvent(QInputMethodEvent* event)
+ QVariant AbstractNotationPaintView::inputMethodQuery(Qt::InputMethodQuery query) const
+ {
+     if (isInited() && m_inputController->canHandleInputMethodQuery(query)) {
+-        return m_inputController->inputMethodQuery(query);
++        const QVariant value = m_inputController->inputMethodQuery(query);
++        LOGI() << "SCOREAPP-IME query=" << static_cast<int>(query) << " value=" << value.toString();
++        return value;
+     }
+ 
+     return QQuickPaintedItem::inputMethodQuery(query);
+diff --git a/src/notationscene/qml/MuseScore/NotationScene/notationviewinputcontroller.cpp b/src/notationscene/qml/MuseScore/NotationScene/notationviewinputcontroller.cpp
+index fd70542f..d4e24cb7 100644
+--- a/src/notationscene/qml/MuseScore/NotationScene/notationviewinputcontroller.cpp
++++ b/src/notationscene/qml/MuseScore/NotationScene/notationviewinputcontroller.cpp
+@@ -1517,9 +1517,37 @@ void NotationViewInputController::keyReleaseEvent(QKeyEvent* event)
+ 
+ void NotationViewInputController::inputMethodEvent(QInputMethodEvent* event)
+ {
+-    if (viewInteraction()->isTextEditingStarted()) {
+-        viewInteraction()->editText(event);
++    if (!viewInteraction()->isTextEditingStarted()) {
++        return;
+     }
++
++#ifdef Q_OS_ANDROID
++    // Android keyboards delete through a replacement range around the cursor, which editText() ignores:
++    // turn it into Backspace/Delete key presses, then forward the rest of the event without the range
++    if (event->replacementLength() > 0) {
++        const int deleteBefore = std::min(std::max(-event->replacementStart(), 0), event->replacementLength());
++        const int deleteAfter = event->replacementLength() - deleteBefore;
++
++        for (int i = 0; i < deleteBefore; ++i) {
++            QKeyEvent backspace(QEvent::KeyPress, Qt::Key_Backspace, Qt::NoModifier);
++            viewInteraction()->editElement(&backspace);
++        }
++        for (int i = 0; i < deleteAfter; ++i) {
++            QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
++            viewInteraction()->editElement(&del);
++        }
++
++        QInputMethodEvent rest(event->preeditString(), event->attributes());
++        rest.setCommitString(event->commitString());
++        if (!rest.commitString().isEmpty() || !rest.preeditString().isEmpty()) {
++            viewInteraction()->editText(&rest);
++        }
++        event->accept();
++        return;
++    }
++#endif
++
++    viewInteraction()->editText(event);
+ }
+ 
+ bool NotationViewInputController::canHandleInputMethodQuery(Qt::InputMethodQuery query) const
+@@ -1531,7 +1559,15 @@ bool NotationViewInputController::canHandleInputMethodQuery(Qt::InputMethodQuery
+     static const QList<Qt::InputMethodQuery> allowedQueries {
+         Qt::ImCursorRectangle,
+         Qt::ImEnabled,
+-        Qt::ImHints
++        Qt::ImHints,
++#ifdef Q_OS_ANDROID
++        // Qt for Android drops keyboard input unless the focused item describes its text
++        Qt::ImCursorPosition,
++        Qt::ImAnchorPosition,
++        Qt::ImSurroundingText,
++        Qt::ImCurrentSelection,
++        Qt::ImReadOnly,
++#endif
+     };
+ 
+     return allowedQueries.contains(query);
+@@ -1558,7 +1594,27 @@ QVariant NotationViewInputController::inputMethodQuery(Qt::InputMethodQuery quer
+     case Qt::ImEnabled:
+         return true; // TextBase will always accept input method input
+     case Qt::ImHints:
++#ifdef Q_OS_ANDROID
++        // Without predictive text, Android keyboards commit each character instead of composing words
++        return static_cast<int>(Qt::ImhNoPredictiveText);
++#else
+         return Qt::ImhNone; // No hints for now, but maybe in future will give hints
++#endif
++#ifdef Q_OS_ANDROID
++    case Qt::ImCursorPosition:
++        return static_cast<int>(viewInteraction()->editedText()->cursor()->column());
++    case Qt::ImAnchorPosition: {
++        const TextCursor* cursor = viewInteraction()->editedText()->cursor();
++        const bool selectionOnLine = cursor->hasSelection() && cursor->selectLine() == cursor->row();
++        return static_cast<int>(selectionOnLine ? cursor->selectColumn() : cursor->column());
++    }
++    case Qt::ImSurroundingText:
++        return viewInteraction()->editedText()->cursor()->curLine().text(0, -1).toQString();
++    case Qt::ImCurrentSelection:
++        return QString();
++    case Qt::ImReadOnly:
++        return false;
++#endif
+     default:
+         break;
+     }

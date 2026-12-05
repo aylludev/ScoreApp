@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/env-android.sh
 BUILD_DIR="${BUILD_DIR:-build-android}"
-UNSIGNED=$(bash scripts/build-android.sh "$@" | tail -1)
+UNSIGNED=$(SCOREAPP_DEBUGGABLE=1 bash scripts/build-android.sh "$@" | tail -1)
 BT="$ANDROID_SDK_ROOT/build-tools/35.0.0"
 mkdir -p "$BUILD_DIR/apk"
 "$BT/zipalign" -f -p 4 "$UNSIGNED" "$BUILD_DIR/apk/aligned.apk"

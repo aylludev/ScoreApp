@@ -28,11 +28,15 @@ if [[ -z "${UNSIGNED_APK:-}" || "$(uname)" == "Darwin" ]]; then
   source scripts/env-android.sh
 fi
 if [[ -z "${UNSIGNED_APK:-}" ]]; then
-  UNSIGNED_APK=$(bash scripts/build-android.sh | tail -1)
+  UNSIGNED_APK=$(SCOREAPP_DEBUGGABLE=0 bash scripts/build-android.sh | tail -1)
 fi
 UNSIGNED="$UNSIGNED_APK"
 [[ -s "$UNSIGNED" ]] || { echo "unsigned APK not found: $UNSIGNED" >&2; exit 1; }
 BT="${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}/build-tools/36.0.0"
+if "$BT/aapt2" dump badging "$UNSIGNED" | grep -q "^application-debuggable"; then
+  echo "refusing to sign a debuggable APK: $UNSIGNED" >&2
+  exit 1
+fi
 OUT="dist/ScoreApp-${VERSION}-arm64-v8a.apk"
 mkdir -p dist
 "$BT/zipalign" -f -p 4 "$UNSIGNED" "dist/.aligned.apk"

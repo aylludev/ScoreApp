@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cross-compiles upstream MuseScore with the APP-ANDROID configuration for arm64-v8a
 # and builds the unsigned APK with share/ packaged as assets.
-# Env: BUILD_DIR (default build-android), BUILD_TYPE (default RelWithDebInfo).
+# Env: BUILD_DIR (default build-android), BUILD_TYPE (default RelWithDebInfo),
+#   SCOREAPP_DEBUGGABLE (1 = mark the APK debuggable; development only).
 # Extra arguments are passed to CMake configure (e.g. -DSCOREAPP_APP_ID=...).
 # Build output goes to stderr; stdout is only the unsigned APK path.
 set -euo pipefail
@@ -30,6 +31,12 @@ rm -rf "$BUILD_DIR/android-package/assets/share/autobotscripts"
 # Checked-in Android sources (manifest, activity) on top of what Qt generates.
 rm -rf "$BUILD_DIR/android-package/src" "$BUILD_DIR/android-package/AndroidManifest.xml"
 cp -R android/. "$BUILD_DIR/android-package/"
+# Development builds only (deploy-android.sh): debuggable, so `adb shell run-as` works.
+# The Gradle variant is always release; package-release.sh refuses a debuggable APK.
+if [[ "${SCOREAPP_DEBUGGABLE:-0}" == "1" ]]; then
+  perl -pi -e 's/<application\b/<application android:debuggable="true"/' \
+    "$BUILD_DIR/android-package/AndroidManifest.xml"
+fi
 
 # androiddeployqt only re-copies android-package/ when its output is missing:
 # its depfile does not list the assets copied after configure.

@@ -1,33 +1,39 @@
-# Soft keyboard on the score canvas: open issue
+# Soft keyboard on the score canvas
 
-Typing text on the score (title, staff text, lyrics) does not work on Android. Text fields in the QML UI work since `fix/android-soft-keyboard`. Device: Huawei MatePad (Android 12), Gboard, Qt 6.10.2.
+Typing text on the score (title, staff text, lyrics) works on Android since `fix/canvas-ime` (fork commit `60399881`). Device: Huawei MatePad (Android 12), Gboard, Qt 6.10.2.
 
-## Symptom
+## Root cause
 
-With the attempt in `canvas-ime-attempt.diff` applied, double-tapping the title opens the keyboard. Backspace and Enter work because they arrive as key events. Letters are lost, and Gboard keeps them in its own composing buffer (its suggestion bar shows `nghjab`). Without that diff, the keyboard does not open at all.
+Qt's Android input context (`qandroidinputcontext.cpp`) starts every keyboard callback (`getExtractedText`, `commitText`, `setComposingText`, ...) with `hasValidFocusObject()`. It returns false unless the focus object has an `inputMethodHints` property. QML text items have one; `NotationPaintView` did not. Every callback returned early, before its `qt.qpa.input.methods` log line, so the keyboard got no text back and kept the letters in its own buffer. Backspace and Enter worked because they arrive as key events.
 
-## What the logs show
+The earlier suspicion, that the `TextStylePopup` window took the keyboard focus, was wrong: `adb shell dumpsys activity top` showed the main window's `QtEditText` focused.
 
-The Qt input method trace (`qt.qpa.input.methods`, forwarded to logcat) shows where the two flows split:
+## Fix
 
-| Step | Search field (works) | Score canvas (fails) |
-|---|---|---|
-| Qt resets, then shows the keyboard | yes | yes, with the attempt applied |
-| Android restarts input (`startInputReason = 4`) | yes | yes |
-| Android asks Qt's `QtEditText` for a new connection (`@@@ GETEX`) | yes | **never** |
-| Gboard reads the text and commits (`GETB`, `COMMIT "A"`) | yes | **never** |
+In `AbstractNotationPaintView` and `NotationViewInputController`, Android only:
 
-In the canvas case Android restarts input but never calls `QtEditText.onCreateInputConnection`, so Gboard has no connection to Qt. Not established: which Android view holds focus at that moment. Suspect: the view the score is drawn on, rather than `QtEditText`.
+- The view sets a dynamic `inputMethodHints` property.
+- When text editing starts, it resets and shows the input method. When editing ends, it hides it.
+- The controller answers the cursor, anchor, surrounding text, selection and read-only queries, and turns keyboard replacement ranges into Backspace and Delete.
+- Element popups are not opened while text editing is active.
 
-## Ruled out
+## Why popups stay closed while typing
 
-- **`QInputMethod::update()`:** a no-op in `QAndroidInputContext` (a `#warning TODO` in the Qt source).
-- **Focus object:** it is the `NotationPaintView`, with `ItemAcceptsInputMethod` set.
-- **Unanswered input method queries:** answering them (cursor, surrounding text, anchor, selection, read-only) did not help.
-- **Show/restart order:** calling `QInputMethod::reset()` before `show()` fixed the order and removed the "inactive InputConnection" warnings, but letters were still lost.
+Each MuseScore popup is a separate top-level window. Qt creates its EGL surface the first time it renders, and this needs the Android UI thread. If the UI thread is blocked in a keyboard callback at that moment (`QAndroidInputContext::runOnQtThread()`), Qt aborts:
 
-## Next steps
+```
+Failed to acquire deadlock protector for 'QAndroidPlatformOpenGLWindow::eglSurface()' while already locked by 'QAndroidInputContext::runOnQtThread()'.
+```
 
-- Log which Android view has focus when text editing starts. Compare it with the search field case, for example with `adb shell dumpsys window` and `dumpsys input_method` (`mServedView`).
-- Read `QtWindow` / `QtInputDelegate.setFocusedView` in Qt 6.10.2 to see how each Qt window gets its own `QtEditText`, and whether the canvas lives in a different window.
-- Diagnostics recipe: forward `qt.qpa.input.methods` through a chained `qInstallMessageHandler`. MuseScore's logger drops Qt debug messages unless the global log level is Debug.
+The text style popup opens when editing starts, the same moment the keyboard connects, so it crashed every time. Qt 6.11 still has this `qFatal`. qtbase `dev` rewrites the surface lifecycle ("Android: rewrite surface lifecycle for single-thread ownership").
+
+## Known limits
+
+- The text style bar (bold, italic, size) is not available while typing on Android. Use the Properties panel.
+- Any other window that renders for the first time while the keyboard is active can still hit the same abort, for example a context menu opened during typing.
+- Long-term fix: draw popups inside the main window on Android, or move to a Qt version with the new surface lifecycle.
+
+## Diagnostics recipe
+
+- `adb shell dumpsys activity top`: which `QtEditText` has focus (`F` flag) in each `QtWindow`.
+- Forward `qt.qpa.input.methods` and `qt.qpa.window` through a chained `qInstallMessageHandler`. MuseScore's logger drops Qt debug messages unless the global log level is Debug.
